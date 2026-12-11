@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getDashboard } from '../../api/erp';
+import { getDashboard, getBoletasPendientes } from '../../api/erp';
 import { useAuth } from '../../hooks/useAuth';
 import { formatCurrency, formatDateFromISO, MESES } from '../../utils/formatters';
 import WelcomeModal from '../../components/ui/WelcomeModal';
@@ -70,6 +70,12 @@ export default function Dashboard() {
     setShowWelcome(false);
   }
 
+  // Boletas pendientes de conformidad (aviso arriba del Inicio)
+  const [boletasPend, setBoletasPend] = useState(null);
+  useEffect(() => {
+    getBoletasPendientes().then(({ data: res }) => setBoletasPend(res.data)).catch(() => {});
+  }, []);
+
   useEffect(() => {
     getDashboard()
       .then(({ data: res }) => setData(res.data))
@@ -127,6 +133,28 @@ export default function Dashboard() {
           )}
         </Link>
       </header>
+
+      {/* ── Aviso: boletas pendientes de conformidad ── */}
+      {boletasPend?.total > 0 && (
+        <Link to="/remuneraciones"
+          className="mb-5 flex items-center gap-3 rounded-2xl border px-4 py-3 transition hover:shadow-md active:scale-[0.99]"
+          style={{ background: '#fffbeb', borderColor: '#fcd34d' }}>
+          <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: '#fef3c7' }}>
+            <svg className="w-5 h-5" fill="none" stroke="#b45309" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+          </span>
+          <span className="flex-1 text-sm" style={{ color: '#92400e' }}>
+            <b className="block">
+              {boletasPend.total === 1 ? 'Tienes 1 boleta pendiente de conformidad' : `Tienes ${boletasPend.total} boletas pendientes de conformidad`}
+            </b>
+            {boletasPend.periodos.map((p) => periodoLabel(p.periodo)).join(', ')}
+            {' · '}Revísala e indica si estás conforme.
+          </span>
+          <span className="text-sm font-bold shrink-0" style={{ color: '#b45309' }}>Revisar →</span>
+        </Link>
+      )}
 
       {/* ── Bento grid ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 auto-rows-[minmax(140px,auto)]">

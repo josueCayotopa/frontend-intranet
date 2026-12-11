@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import portada from '../../assets/panel-intranet.jpeg';
 
 const ROJO = '#B11A1A';
 const GRIS = '#8B8889';
@@ -49,26 +50,17 @@ export default function Login() {
     <div className="min-h-screen flex">
 
       {/* ── Panel izquierdo decorativo ── */}
+      {/* Portada (src/assets/panel-intranet.jpeg): ya trae logo y textos. object-cover llena el
+          panel (mitad de la pantalla); centrada para no cortar el texto de arriba ni el de la derecha. */}
       <div
-        className="hidden lg:flex lg:w-1/2 flex-col items-center justify-center p-12 relative overflow-hidden"
-        style={{ background: ROJO }}
+        className="hidden lg:block lg:w-1/2 relative overflow-hidden"
+        style={{ background: '#C8000F' }}
       >
-        <div className="absolute -top-20 -left-20 w-80 h-80 rounded-full opacity-10 bg-white" />
-        <div className="absolute -bottom-32 -right-16 w-96 h-96 rounded-full opacity-10 bg-white" />
-        <div className="absolute top-1/3 right-8 w-32 h-32 rounded-full opacity-10 bg-white" />
-
-        <div className="relative z-10 text-center">
-          <img
-            src="/logo.png"
-            alt="Clínica La Luz"
-            className="h-24 object-contain mx-auto mb-8 drop-shadow-lg"
-            onError={(e) => { e.target.style.display = 'none'; }}
-          />
-          <h2 className="text-white text-3xl font-bold mb-3">Portal del Empleado</h2>
-          <p className="text-white/70 text-base max-w-xs">
-            Accede a tus boletas, vacaciones y toda la información de tu contrato en un solo lugar.
-          </p>
-        </div>
+        <img
+          src={portada}
+          alt="Intranet Clínica La Luz: nuestra fuerza, un solo equipo"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+        />
       </div>
 
       {/* ── Panel derecho — formulario ── */}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { getEsJefe } from '../../api/equipo';
+import { getBoletasPendientes, EVENTO_BOLETAS } from '../../api/erp';
 
 const ROJO = '#B11A1A';
 const GRIS = '#8B8889';
@@ -141,6 +142,18 @@ function SidebarContent({ onClose }) {
   const [permPendientes, setPermPendientes] = useState(0);
   const [esAprobador, setEsAprobador] = useState(false);
   const [aprobPendientes, setAprobPendientes] = useState(0);
+  const [boletasPend, setBoletasPend] = useState(0);
+
+  // Boletas pendientes de conformidad del propio trabajador.
+  useEffect(() => {
+    let vigente = true;
+    const cargar = () => getBoletasPendientes()
+      .then(({ data }) => { if (vigente) setBoletasPend(Number(data.data?.total ?? 0)); })
+      .catch(() => {});
+    cargar();
+    window.addEventListener(EVENTO_BOLETAS, cargar);
+    return () => { vigente = false; window.removeEventListener(EVENTO_BOLETAS, cargar); };
+  }, []);
 
   useEffect(() => {
     let vigente = true;
@@ -165,7 +178,7 @@ function SidebarContent({ onClose }) {
     ...(esJefe ? [vacacionesItem, permisosItem, equipoItem] : []),
     ...(esAprobador ? [aprobacionesItem] : []),
   ];
-  const contador = (item) => (item === vacacionesItem ? vacPendientes : item === permisosItem ? permPendientes : item === aprobacionesItem ? aprobPendientes : 0);
+  const contador = (item) => (item.to === '/remuneraciones' ? boletasPend : item === vacacionesItem ? vacPendientes : item === permisosItem ? permPendientes : item === aprobacionesItem ? aprobPendientes : 0);
 
   const handleLogout = () => {
     logout();

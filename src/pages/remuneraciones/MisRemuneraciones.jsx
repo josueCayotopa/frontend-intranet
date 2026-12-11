@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { getPeriodos, getBoleta, getBoletasVistas, registrarVisBoleta, confirmarBoleta } from '../../api/erp';
+import { getPeriodos, getBoleta, getBoletasVistas, registrarVisBoleta, confirmarBoleta, observarBoleta, avisarCambioBoletas, getBoletasPendientes } from '../../api/erp';
 import { formatCurrency, formatDateFromISO, MESES } from '../../utils/formatters';
 
 const ROJO = '#B11A1A';
@@ -18,6 +18,13 @@ function colorDeAnio(anio, añosOrdenados) {
   const idx = añosOrdenados.indexOf(String(anio));
   return PALETA_AÑOS[idx % PALETA_AÑOS.length];
 }
+
+// Estado de cada tarjeta de período (EST_ENTREGA del log de visualización)
+const ESTADO_TARJETA = {
+  ENTREGADA: { texto: 'Falta conformidad', color: '#d97706', borde: '#fcd34d' },
+  OBSERVADA: { texto: 'Observada',         color: '#c2410c', borde: '#fdba74' },
+  CONFORME:  { texto: 'Conforme',          color: '#16a34a', borde: '#86efac' },
+};
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function nombreMes(mes) {
@@ -51,54 +58,111 @@ function SkeletonBoleta() {
 }
 
 // ── Modal de la boleta ─────────────────────────────────────────────────────
-// Pie de la boleta: conformidad del trabajador (solo si la visualización quedó registrada).
-function Conformidad({ periodo, conformidad, onConforme }) {
+// Pie de la boleta: el trabajador revisa los montos y da su conformidad u
+// observa la boleta (la observación llega a RR.HH.). Requiere la recepción registrada.
+function Revision({ periodo, revision, onCambio }) {
+  const [modo,     setModo]     = useState(null);   // null | 'observar'
+  const [texto,    setTexto]    = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error,    setError]    = useState('');
 
-  if (!conformidad) return null; // se abrió "sin registrar": no hay registro que marcar
+  if (!revision) return null; // se abrió "sin registrar": no hay registro que marcar
 
-  if (conformidad.conforme) {
+  if (revision.est === 'CONFORME') {
     return (
       <div className="flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
         style={{ background: '#f0fdf4', color: '#15803d' }}>
         <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
-        Diste tu conformidad con esta boleta{conformidad.fecha ? ` el ${formatDateFromISO(conformidad.fecha)}` : ''}.
+        Diste tu conformidad con esta boleta{revision.fecConforme ? ` el ${formatDateFromISO(revision.fecConforme)}` : ''}.
       </div>
     );
   }
 
-  const dar = async () => {
+  const enviar = async (accion) => {
     setEnviando(true);
     setError('');
     try {
-      const { data } = await confirmarBoleta(periodo);
-      onConforme(periodo, data.data?.fec_firma_conforme ?? new Date().toISOString());
+      if (accion === 'conforme') {
+        const { data } = await confirmarBoleta(periodo);
+        onCambio(periodo, { est: 'CONFORME', fecConforme: data.data?.fec_firma_conforme ?? new Date().toISOString() });
+      } else {
+        const { data } = await observarBoleta(periodo, texto.trim());
+        onCambio(periodo, {
+          est: 'OBSERVADA',
+          obs: data.data?.obs_trabajador ?? texto.trim(),
+          fecObs: data.data?.fec_observacion ?? new Date().toISOString(),
+        });
+        setModo(null);
+      }
+      avisarCambioBoletas();
     } catch (err) {
-      setError(err.response?.data?.message ?? 'No se pudo registrar la conformidad.');
+      setError(err.response?.data?.message ?? 'No se pudo registrar. Intenta de nuevo.');
     } finally {
       setEnviando(false);
     }
   };
 
+  const observada = revision.est === 'OBSERVADA';
+
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-gray-100 px-4 py-3">
-      <p className="flex-1 text-sm text-gray-600">
-        Revisa tu boleta. Si los montos son correctos, confirma que estás conforme.
-        {error && <span className="block text-xs font-semibold text-red-600 mt-1">{error}</span>}
-      </p>
-      <button type="button" onClick={dar} disabled={enviando}
-        className="px-4 py-2.5 rounded-xl text-sm font-bold text-white transition active:scale-95 disabled:opacity-60"
-        style={{ background: ROJO }}>
-        {enviando ? 'Registrando…' : 'Estoy conforme'}
-      </button>
+    <div className="rounded-2xl border border-gray-100 px-4 py-4 space-y-3">
+      {observada && (
+        <div className="rounded-xl px-4 py-3 text-sm" style={{ background: '#fffbeb', color: '#92400e' }}>
+          <p className="font-bold">Observaste esta boleta{revision.fecObs ? ` el ${formatDateFromISO(revision.fecObs)}` : ''}.</p>
+          {revision.obs && <p className="mt-1 whitespace-pre-line">&ldquo;{revision.obs}&rdquo;</p>}
+          <p className="mt-1 text-xs">Recursos Humanos revisará tu observación. Cuando esté resuelta puedes dar tu conformidad.</p>
+        </div>
+      )}
+
+      {modo === 'observar' ? (
+        <div className="space-y-2">
+          <label className="block text-sm font-semibold text-gray-700" htmlFor="obs-boleta">
+            ¿Qué no está correcto en tu boleta?
+          </label>
+          <textarea id="obs-boleta" rows={3} maxLength={500} value={texto} onChange={(e) => setTexto(e.target.value)}
+            placeholder="Ej.: No figura el pago de mis horas extra del 15 de octubre."
+            className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-200" />
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-gray-400">{texto.length}/500</span>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { setModo(null); setError(''); }} disabled={enviando}
+                className="px-4 py-2 rounded-xl text-sm font-semibold border" style={{ borderColor: '#e5e7eb', color: GRIS }}>
+                Cancelar
+              </button>
+              <button type="button" onClick={() => enviar('observar')} disabled={enviando || texto.trim().length < 5}
+                className="px-4 py-2 rounded-xl text-sm font-bold text-white disabled:opacity-50" style={{ background: '#d97706' }}>
+                {enviando ? 'Enviando…' : 'Enviar observación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <p className="flex-1 text-sm text-gray-600">
+            {observada ? '¿Ya se resolvió tu observación?' : 'Revisa los montos de tu boleta. ¿Está todo correcto?'}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setModo('observar'); setTexto(observada ? (revision.obs ?? '') : ''); }} disabled={enviando}
+              className="px-4 py-2.5 rounded-xl text-sm font-semibold border transition active:scale-95"
+              style={{ borderColor: '#fcd34d', color: '#92400e', background: '#fffbeb' }}>
+              {observada ? 'Editar observación' : 'Tengo una observación'}
+            </button>
+            <button type="button" onClick={() => enviar('conforme')} disabled={enviando}
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-white transition active:scale-95 disabled:opacity-60"
+              style={{ background: '#15803d' }}>
+              {enviando ? 'Registrando…' : 'Estoy conforme'}
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
     </div>
   );
 }
 
-function ModalBoleta({ periodo, onClose, conformidad, onConforme }) {
+function ModalBoleta({ periodo, onClose, revision, onCambio }) {
   const [boleta,  setBoleta]  = useState(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState('');
@@ -139,7 +203,7 @@ function ModalBoleta({ periodo, onClose, conformidad, onConforme }) {
           {!loading && !error && boleta && (
             <div className="space-y-4">
               <BoletaContent boleta={boleta} />
-              <Conformidad periodo={periodo} conformidad={conformidad} onConforme={onConforme} />
+              <Revision periodo={periodo} revision={revision} onCambio={onCambio} />
             </div>
           )}
         </div>
@@ -303,7 +367,9 @@ function TotalBox({ label, value, color }) {
   );
 }
 
-// ── Modal de confirmación: primera vez que se ve la boleta ─────────────────
+// ── Acuse de recepción: primera vez que se abre la boleta ──────────────────
+// Registra la visualización (SP_INTRANET_REGISTRAR_VIS_BOLETA). La conformidad u
+// observación se da después, al pie de la boleta.
 function ModalPrimeraVez({ periodo, onConfirmar, onCancelar, onSaltarRegistro, cargando, errorLog }) {
   const anio    = periodo.slice(0, 4);
   const mes     = parseInt(periodo.slice(4, 6), 10);
@@ -331,8 +397,14 @@ function ModalPrimeraVez({ periodo, onConfirmar, onCancelar, onSaltarRegistro, c
           </h3>
           {!hayError && (
             <p className="text-sm text-gray-500 mt-2 leading-relaxed">
-              Al continuar quedará registrado que has recibido
-              notificación de tu remuneración de este período.
+              Al continuar <b className="text-gray-700">confirmas haber recibido</b> tu boleta de
+              remuneraciones de este período. Quedarán registradas la fecha y la hora.
+            </p>
+          )}
+          {!hayError && (
+            <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+              Después revisa los montos y, al final de la boleta, indica si estás conforme
+              o si tienes una observación.
             </p>
           )}
         </div>
@@ -341,7 +413,7 @@ function ModalPrimeraVez({ periodo, onConfirmar, onCancelar, onSaltarRegistro, c
         {hayError && (
           <div className="w-full rounded-xl px-4 py-3 text-xs border"
             style={{ background: '#fef2f2', borderColor: '#fecaca', color: '#991b1b' }}>
-            <p className="font-bold mb-1">No se pudo registrar la visualización:</p>
+            <p className="font-bold mb-1">No se pudo registrar la recepción:</p>
             <p className="font-mono break-all">{errorLog}</p>
             <p className="mt-2 text-gray-500">Puedes ver la boleta de todos modos o cancelar.</p>
           </div>
@@ -364,7 +436,7 @@ function ModalPrimeraVez({ periodo, onConfirmar, onCancelar, onSaltarRegistro, c
               className="flex-1 py-2.5 rounded-xl text-sm font-bold text-white transition active:scale-95 disabled:opacity-60"
               style={{ background: ROJO }}
             >
-              {cargando ? 'Registrando…' : 'Ver boleta'}
+              {cargando ? 'Registrando…' : 'Confirmo la recepción'}
             </button>
           </div>
         ) : (
@@ -394,7 +466,7 @@ function ModalPrimeraVez({ periodo, onConfirmar, onCancelar, onSaltarRegistro, c
 export default function MisRemuneraciones() {
   const [periodos,            setPeriodos]   = useState([]);
   const [periodosVistos,      setPVis]       = useState(new Set());
-  const [conformes,           setConformes]  = useState({}); // periodo → fecha de conformidad ('' si no se conoce)
+  const [estados,             setEstados]    = useState({}); // periodo → { est, fecConforme, obs, fecObs }
   const [loading,             setLoading]    = useState(true);
   const [error,               setError]      = useState('');
   const [errorLog,            setErrorLog]   = useState(''); // error al registrar visualización
@@ -402,18 +474,24 @@ export default function MisRemuneraciones() {
   const [periodoConfirmar,    setConfirmar]  = useState(null); // modal 1ª vez
   const [cargandoLog,         setCargandoLog] = useState(false);
   const [anioFiltro,          setAnioFiltro] = useState('todos');
+  const [porRevisar,          setPorRevisar] = useState([]); // períodos que piden conformidad
 
   const cargar = useCallback(() => {
     setLoading(true);
     Promise.all([
       getPeriodos(36),
       getBoletasVistas().catch(() => ({ data: { data: [] } })),
+      getBoletasPendientes().catch(() => ({ data: { data: { periodos: [] } } })),
     ])
-      .then(([resPeriodos, resVistas]) => {
+      .then(([resPeriodos, resVistas, resPend]) => {
+        setPorRevisar((resPend.data.data?.periodos ?? []).map((x) => x.periodo));
         setPeriodos(resPeriodos.data.data ?? []);
         const filasVistas = resVistas.data.data ?? [];
         setPVis(new Set(filasVistas.map((v) => v.periodo)));
-        setConformes(Object.fromEntries(filasVistas.filter((v) => v.ind_firma_conforme === 'S').map((v) => [v.periodo, ''])));
+        setEstados(Object.fromEntries(filasVistas.map((v) => [v.periodo, {
+          est: v.ind_firma_conforme === 'S' ? 'CONFORME' : (v.est_entrega === 'OBSERVADA' ? 'OBSERVADA' : 'ENTREGADA'),
+          fecConforme: v.fec_firma_conforme ?? null, obs: v.obs_trabajador ?? null, fecObs: v.fec_observacion ?? null,
+        }])));
       })
       .catch(() => setError('No se pudieron cargar los períodos de boletas.'))
       .finally(() => setLoading(false));
@@ -421,7 +499,7 @@ export default function MisRemuneraciones() {
 
   useEffect(() => { cargar(); }, [cargar]);
 
-  // Abrir un período: primera vez → modal de confirmación; ya visto → directo
+  // Abrir un período: ya recibida → directo; primera vez → acuse de recepción
   const abrirPeriodo = (clave) => {
     if (periodosVistos.has(clave)) {
       setPeriodoSel(clave);
@@ -430,13 +508,14 @@ export default function MisRemuneraciones() {
     }
   };
 
-  // El usuario confirmó en el modal → registrar + abrir boleta
+  // Confirmó la recepción → registrar visualización y abrir la boleta
   const confirmarPrimeraVez = async () => {
     setCargandoLog(true);
     setErrorLog('');
     try {
       await registrarVisBoleta({ periodo: periodoConfirmar });
       setPVis((prev) => new Set([...prev, periodoConfirmar]));
+      setEstados((prev) => ({ ...prev, [periodoConfirmar]: prev[periodoConfirmar] ?? { est: 'ENTREGADA' } }));
       setPeriodoSel(periodoConfirmar);
       setConfirmar(null);
     } catch (err) {
@@ -453,6 +532,9 @@ export default function MisRemuneraciones() {
     setConfirmar(null);
     setErrorLog('');
   };
+
+  // Pendientes de conformidad (se actualiza al dar conformidad u observar)
+  const pendientes = porRevisar.filter((p) => !['CONFORME', 'OBSERVADA'].includes(estados[p]?.est));
 
   // Años únicos ordenados de más reciente a más antiguo
   const años = [...new Set(periodos.map((p) => String(p.ANO_PROCESO)))].sort((a, b) => b - a);
@@ -489,6 +571,19 @@ export default function MisRemuneraciones() {
 
       {!loading && !error && periodos.length > 0 && (
         <>
+          {pendientes.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border px-4 py-3"
+              style={{ background: '#fffbeb', borderColor: '#fcd34d' }}>
+              <p className="flex-1 text-sm" style={{ color: '#92400e' }}>
+                <b>{pendientes.length === 1 ? 'Tienes 1 boleta pendiente' : `Tienes ${pendientes.length} boletas pendientes`} de conformidad:</b>{' '}
+                {pendientes.map((p) => periodoLabel(p.slice(0, 4), p.slice(4, 6))).join(', ')}. Ábrela, revisa los montos e indica si estás conforme.
+              </p>
+              <button type="button" onClick={() => abrirPeriodo(pendientes[0])}
+                className="px-4 py-2 rounded-xl text-sm font-bold text-white active:scale-95" style={{ background: '#d97706' }}>
+                Revisar
+              </button>
+            </div>
+          )}
           {/* ── Filtro por año ── */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -541,13 +636,14 @@ export default function MisRemuneraciones() {
               const mes    = p.MES_PROCESO;
               const col    = colorDeAnio(anio, años);
               const vista  = periodosVistos.has(clave);
-              const conforme = clave in conformes;
+              const est    = vista ? (estados[clave]?.est ?? 'ENTREGADA') : null;
+              const marca  = ESTADO_TARJETA[est] ?? null;
               return (
                 <button
                   key={clave}
                   onClick={() => abrirPeriodo(clave)}
                   className="group rounded-xl border p-3 text-left active:scale-95 transition-all hover:shadow-md relative"
-                  style={{ background: col.bg, borderColor: vista ? '#86efac' : col.border }}
+                  style={{ background: col.bg, borderColor: marca ? marca.borde : col.border }}
                 >
                   {/* Indicador "Vista" */}
                   {vista && (
@@ -576,7 +672,7 @@ export default function MisRemuneraciones() {
                   </p>
 
                   {/* Estado */}
-                  <div className="mt-2 flex items-center gap-1" style={{ color: vista ? '#16a34a' : col.texto }}>
+                  <div className="mt-2 flex items-center gap-1" style={{ color: marca ? marca.color : col.texto }}>
                     {vista ? (
                       <>
                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -584,7 +680,7 @@ export default function MisRemuneraciones() {
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                             d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                         </svg>
-                        <span className="text-[10px] font-semibold">{conforme ? 'Conforme' : 'Vista'}</span>
+                        <span className="text-[10px] font-semibold">{marca.texto}</span>
                       </>
                     ) : (
                       <>
@@ -620,10 +716,8 @@ export default function MisRemuneraciones() {
         <ModalBoleta
           periodo={periodoSeleccionado}
           onClose={() => setPeriodoSel(null)}
-          conformidad={periodosVistos.has(periodoSeleccionado)
-            ? { conforme: periodoSeleccionado in conformes, fecha: conformes[periodoSeleccionado] || null }
-            : null}
-          onConforme={(p, fecha) => setConformes((prev) => ({ ...prev, [p]: fecha }))}
+          revision={periodosVistos.has(periodoSeleccionado) ? (estados[periodoSeleccionado] ?? { est: 'ENTREGADA' }) : null}
+          onCambio={(p, cambio) => setEstados((prev) => ({ ...prev, [p]: { ...prev[p], ...cambio } }))}
         />
       )}
     </div>

@@ -28,3 +28,11 @@ export const getBoletasVistas    = ()                   => api.get('/erp/boletas
 export const registrarVisBoleta  = (data)               => api.post('/erp/boletas-vistas', data);
 // Conformidad del trabajador con su boleta (periodo AAAAMM ya visto)
 export const confirmarBoleta    = (periodo)            => api.post('/erp/boletas-vistas/conformidad', { periodo });
+// Observación del trabajador (no está conforme) → EST_ENTREGA = 'OBSERVADA'
+export const observarBoleta     = (periodo, observacion) => api.post('/erp/boletas-vistas/observacion', { periodo, observacion });
+// Boletas pendientes de conformidad (aviso en Inicio y contador del menú)
+export const getBoletasPendientes = ()                 => api.get('/erp/boletas-pendientes');
+
+// Avisa a Inicio y al menú que cambió el estado de una boleta (para refrescar el contador)
+export const EVENTO_BOLETAS = 'intranet:boletas-cambio';
+export const avisarCambioBoletas = () => window.dispatchEvent(new Event(EVENTO_BOLETAS));
